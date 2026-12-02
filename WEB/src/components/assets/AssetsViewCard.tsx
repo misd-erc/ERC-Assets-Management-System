@@ -25,6 +25,7 @@ import { Asset, NormalizedEmployee } from '@/types/asset/UnifiedAsset';
 import { getEmployees } from '@/api/user-management/userApi';
 
 import { normalizeEmployee, resolveMovementEmployeeSlots } from '@/utils/employeeUtils';
+import { formatDateOnly } from '@/utils/dateUtils';
 
 interface AssetsViewCardProps {
   asset: Asset;
@@ -234,7 +235,7 @@ export function AssetsViewCard({ asset, onEdit, onClose }: AssetsViewCardProps) 
 
               <div>
                 <Label className="text-sm font-medium text-slate-600">Date Acquired</Label>
-                <p className="text-base sm:text-lg text-slate-900">{formatDate(ppeAsset.dateAcquired)}</p>
+                <p className="text-base sm:text-lg text-slate-900">{formatDateOnly(ppeAsset.dateAcquired)}</p>
               </div>
 
               <div>
@@ -468,7 +469,7 @@ export function AssetsViewCard({ asset, onEdit, onClose }: AssetsViewCardProps) 
 
               <div>
                 <Label className="text-sm font-medium text-slate-600">Date Acquired</Label>
-                <p className="text-base sm:text-lg text-slate-900">{formatDate(asset.dateAcquired)}</p>
+                <p className="text-base sm:text-lg text-slate-900">{formatDateOnly(asset.dateAcquired)}</p>
               </div>
 
               <div>

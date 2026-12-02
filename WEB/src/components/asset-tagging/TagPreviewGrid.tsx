@@ -1,4 +1,5 @@
 import { getLatestMovement, TagPreview, TagTemplate } from "@/hooks/useAssetTagging";
+import { formatDateOnly } from "@/utils/dateUtils";
 
 type TagUser = { firstName?: string | null };
 
@@ -9,19 +10,6 @@ interface TagPreviewGridProps {
   activeTemplate: TagTemplate;
   generatedBy?: TagUser | null;
   logoSrc: string;
-}
-
-function formatDate(dateStr: string): string {
-  if (!dateStr) return "—";
-  try {
-    return new Date(dateStr).toLocaleDateString("en-PH", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
-  } catch {
-    return dateStr;
-  }
 }
 
 function formatCurrency(value: number): string {
@@ -107,7 +95,7 @@ export function TagPreviewGrid({
           const personAccountable = accountableAcronym ? `${accountableAcronym} — ${empName}` : empName;
           const modelSerial = [asset.model, asset.serialNumber ? `SN: ${asset.serialNumber}` : null]
             .filter(Boolean).join(" / ") || "—";
-          const acqDate = formatDate(asset.dateAcquired);
+          const acqDate = formatDateOnly(asset.dateAcquired);
           const acqCost = formatCurrency(asset.unitValue);
           const groupLabel = asset.group === "PPE" ? "PPE" : "SE";
           const condition = latestMovement?.condition || null;
