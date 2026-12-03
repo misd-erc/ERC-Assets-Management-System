@@ -1,6 +1,7 @@
 import React from "react";
 import { Document, Page, View, Text, Image, StyleSheet, pdf } from "@react-pdf/renderer";
 import { TagPreview, TagTemplate, getLatestMovement } from "@/hooks/useAssetTagging";
+import { formatDateOnly } from "@/utils/dateUtils";
 
 const MM = 2.834645669;
 const mm = (v: number) => v * MM;
@@ -8,15 +9,6 @@ const mm = (v: number) => v * MM;
 const PAGE_MARGIN_MM = 8;
 const GAP_MM = 3;
 const A4_WIDTH_MM = 210;
-
-function formatDate(dateStr?: string): string {
-  if (!dateStr) return "—";
-  try {
-    return new Date(dateStr).toLocaleDateString("en-PH", { year: "numeric", month: "short", day: "numeric" });
-  } catch {
-    return dateStr;
-  }
-}
 
 function formatCurrency(value?: number | null): string {
   if (value == null) return "—";
@@ -59,7 +51,7 @@ function buildTagFieldData(tag: TagPreview): TagFieldData {
     description: tag.description,
     modelSerial,
     category: tag.category,
-    acqDate: formatDate(asset.dateAcquired),
+    acqDate: formatDateOnly(asset.dateAcquired),
     acqCost: formatCurrency(asset.unitValue),
     personAccountable,
     condition: latestMovement?.condition || null,

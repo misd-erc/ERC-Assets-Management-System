@@ -23,6 +23,32 @@ export const formatDate = (date: string | Date | undefined | null): string => {
 };
 
 /**
+ * Formats an acquisition date using the same UTC date normalization as the
+ * date input. API values may include a timezone offset, so using only the
+ * first ten characters can display a different day than the edit form.
+ */
+export const formatDateOnly = (date: string | Date | undefined | null): string => {
+  if (!date) return '-';
+
+  try {
+    const parsed = new Date(date);
+    if (Number.isNaN(parsed.getTime())) return '-';
+
+    const datePart = parsed.toISOString().slice(0, 10);
+    const normalized = new Date(`${datePart}T00:00:00Z`);
+
+    return normalized.toLocaleDateString('en-US', {
+      timeZone: 'UTC',
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric'
+    });
+  } catch {
+    return '-';
+  }
+};
+
+/**
  * Converts a value returned by the API into an ISO date-time accepted by
  * ASP.NET DateTime model binding. Some older movement records can have a
  * null/empty date or a timestamp with more fractional-second precision than

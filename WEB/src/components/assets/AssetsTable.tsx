@@ -7,6 +7,7 @@ import { Eye, Edit, Trash2, Package } from 'lucide-react';
 import { Asset, NormalizedEmployee } from '@/types/asset/UnifiedAsset';
 import { getEmployees } from '@/api/user-management/userApi';
 import { isPlantillaEmploymentType, resolveMovementEmployeeSlots } from '@/utils/employeeUtils';
+import { formatDateOnly } from '@/utils/dateUtils';
 
 interface AssetsTableProps {
   assets: Asset[];
@@ -170,15 +171,6 @@ export function AssetsTable({
     }).format(amount);
   };
 
-  const formatDate = (dateString: string) => {
-    if (!dateString) return 'N/A';
-    return new Date(dateString).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    });
-  };
-
   if (loading) {
     return (
       <Card>
@@ -277,7 +269,7 @@ export function AssetsTable({
                         {asset.group}
                       </Badge>
                     </TableCell>
-                    <TableCell>{formatDate(asset.dateAcquired)}</TableCell>
+                    <TableCell>{formatDateOnly(asset.dateAcquired)}</TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-2">
                         <Button
