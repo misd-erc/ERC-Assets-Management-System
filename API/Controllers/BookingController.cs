@@ -34,15 +34,72 @@ namespace API.Controllers
             _editTools = editTools;
         }
 
-        private async Task<BookingItemResponseModel> ToResponseModelAsync(TblAssetBookingItem item, PortalDbContext context)
+        private static string MapBookingGroup(long? itemTypeId, string? fallbackGroup)
+        {
+            return itemTypeId switch
+            {
+                1 => TblAssetBookingItem.GROUP_SUPPLY,
+                2 => TblAssetBookingItem.GROUP_PPE,
+                3 => TblAssetBookingItem.GROUP_SE,
+                _ => fallbackGroup ?? string.Empty
+            };
+        }
+
+        private async Task<string> ResolveBookingGroupAsync(TblAssetBookingItem item, PortalDbContext context)
+        {
+            // DeliveryRecordItemId is the source of truth for mixed PPE/SE IARs.
+            // AssetBookingItemGroup is a snapshot and may be stale when an IAR is edited.
+            long? sourceItemTypeId = item.DeliveryRecordItemId.HasValue
+                ? await context.TblDeliveryRecordItems
+                    .AsNoTracking()
+                    .Where(x => x.Id == item.DeliveryRecordItemId.Value && !x.IsDeleted)
+                    .Select(x => x.ItemTypeId)
+                    .FirstOrDefaultAsync()
+                : null;
+
+            return MapBookingGroup(sourceItemTypeId, item.Group);
+        }
+
+        private async Task<Dictionary<long, string>> ResolveBookingGroupsAsync(
+            IEnumerable<TblAssetBookingItem> items,
+            PortalDbContext context)
+        {
+            var itemList = items.ToList();
+            var sourceItemIds = itemList
+                .Where(x => x.DeliveryRecordItemId.HasValue)
+                .Select(x => x.DeliveryRecordItemId!.Value)
+                .Distinct()
+                .ToList();
+
+            var sourceItemTypes = sourceItemIds.Count == 0
+                ? new Dictionary<long, long?>()
+                : await context.TblDeliveryRecordItems
+                    .AsNoTracking()
+                    .Where(x => sourceItemIds.Contains(x.Id) && !x.IsDeleted)
+                    .ToDictionaryAsync(x => x.Id, x => x.ItemTypeId);
+
+            return itemList.ToDictionary(
+                x => x.Id,
+                x => MapBookingGroup(
+                    x.DeliveryRecordItemId.HasValue && sourceItemTypes.TryGetValue(x.DeliveryRecordItemId.Value, out long? itemTypeId)
+                        ? itemTypeId
+                        : null,
+                    x.Group));
+        }
+
+        private async Task<BookingItemResponseModel> ToResponseModelAsync(
+            TblAssetBookingItem item,
+            PortalDbContext context,
+            string? resolvedGroup = null)
         {
             var iar = item.SupplyIARId.HasValue ? await _getTools.Supply.GetTblSupplyIARAsync(item.SupplyIARId, context) : null;
             var deliveryRecord = item.DeliveryRecordId.HasValue ? await _getTools.Supply.GetTblDeliveryRecordAsync(item.DeliveryRecordId, context) : null;
+            string group = resolvedGroup ?? await ResolveBookingGroupAsync(item, context);
 
             return new BookingItemResponseModel
             {
                 Id = item.Id,
-                Group = item.Group ?? string.Empty,
+                Group = group,
                 Status = item.Status,
                 SupplyIARId = item.SupplyIARId,
                 IARNumber = iar?.IARNumber,
@@ -82,8 +139,17 @@ namespace API.Controllers
 
             try
             {
-                var query = _getTools.Booking.GetTblAssetBookingItemsByGroup(model.Group, model.Status, context);
-                var items = await query.OrderBy(x => x.CreatedAt).ToListAsync();
+                // Do not filter by the stored snapshot group. Resolve each row from its
+                // delivery line first so PPE and SE lines in one IAR stay separated.
+                var query = _getTools.Booking.GetTblAssetBookingItems(context);
+                if (!string.IsNullOrWhiteSpace(model.Status))
+                    query = query.Where(x => x.Status == model.Status);
+
+                var allItems = await query.OrderBy(x => x.CreatedAt).ToListAsync();
+                var resolvedGroups = await ResolveBookingGroupsAsync(allItems, context);
+                var items = allItems
+                    .Where(item => string.Equals(resolvedGroups[item.Id], model.Group, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
 
                 if (!string.IsNullOrWhiteSpace(model.SearchString))
                 {
@@ -101,7 +167,7 @@ namespace API.Controllers
 
                 var responses = new List<BookingItemResponseModel>();
                 foreach (var item in page)
-                    responses.Add(await ToResponseModelAsync(item, context));
+                    responses.Add(await ToResponseModelAsync(item, context, resolvedGroups[item.Id]));
 
                 return Ok(ApiResponse<BookingItemResponseModel>.OkPaginated(responses, model.PageNumber, model.PageSize, totalCount));
             }
@@ -148,11 +214,13 @@ namespace API.Controllers
                     .Where(x => x.Status == TblAssetBookingItem.STATUS_PENDING)
                     .ToListAsync();
 
+                var pendingGroups = await ResolveBookingGroupsAsync(pendingItems, context);
+
                 var statistics = new
                 {
-                    PendingSupply = pendingItems.Count(x => x.Group == TblAssetBookingItem.GROUP_SUPPLY),
-                    PendingPPE = pendingItems.Count(x => x.Group == TblAssetBookingItem.GROUP_PPE),
-                    PendingSE = pendingItems.Count(x => x.Group == TblAssetBookingItem.GROUP_SE),
+                    PendingSupply = pendingItems.Count(x => pendingGroups[x.Id] == TblAssetBookingItem.GROUP_SUPPLY),
+                    PendingPPE = pendingItems.Count(x => pendingGroups[x.Id] == TblAssetBookingItem.GROUP_PPE),
+                    PendingSE = pendingItems.Count(x => pendingGroups[x.Id] == TblAssetBookingItem.GROUP_SE),
                     TotalPending = pendingItems.Count
                 };
 
@@ -261,13 +329,20 @@ namespace API.Controllers
                     return StatusCode(ApiStatusCode.Conflict, ApiResponse<object>.Conflict("This item has already been booked or cancelled."));
                 }
 
+                string bookingGroup = await ResolveBookingGroupAsync(stagedItem, context);
+                if (bookingGroup != TblAssetBookingItem.GROUP_PPE && bookingGroup != TblAssetBookingItem.GROUP_SE)
+                {
+                    await transaction.RollbackAsync();
+                    return BadRequest(ApiResponse<object>.BadRequest("This booking item is not a PPE or SE asset."));
+                }
+
                 long? unitId = model.MeasurementUnitId ?? stagedItem.MeasurementUnitId;
                 TblSupplyUnit? unit = await _getTools.Supply.GetTblSupplyUnitAsync(unitId, context);
                 string unitName = unit?.Name ?? string.Empty;
 
                 TblPTA pta = new()
                 {
-                    Group = stagedItem.Group,
+                    Group = bookingGroup,
                     PropertyNumber = model.PropertyNumber ?? stagedItem.SuggestedPropertyNumber,
                     CategoryId = model.CategoryId ?? stagedItem.CategoryId,
                     LegendId = model.LegendId,
@@ -282,7 +357,7 @@ namespace API.Controllers
                     IsActive = true
                 };
 
-                if (stagedItem.Group == TblPTA.PPE)
+                if (bookingGroup == TblPTA.PPE)
                     pta.EstimatedUsefulLife = 0;
 
                 long ptaId = await _editTools.PTA.EditTblPTAAsync(pta, model.ActionBySystemUserId, context, isBatch: false);
