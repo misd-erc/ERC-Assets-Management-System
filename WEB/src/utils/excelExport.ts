@@ -88,7 +88,25 @@ const formatParts = (parts: any): string => {
 
 const activeMovements = (asset: any): any[] => {
   if (!Array.isArray(asset?.movements)) return [];
-  return asset.movements.filter((movement: any) => movement && movement.isDeleted !== true);
+
+  // Match the order used by the asset details view/API: latest assignment first
+  // based on the business date (Date Assigned), not the database CreatedAt date.
+  // The list endpoint may return movements in CreatedAt order, which otherwise
+  // makes the first movement block in Excel differ from what AMS displays.
+  return asset.movements
+    .filter((movement: any) => (
+      movement &&
+      movement.isDeleted !== true &&
+      movement.isActive !== false
+    ))
+    .sort((left: any, right: any) => {
+      const leftDate = new Date(left.dateAssigned || 0).getTime();
+      const rightDate = new Date(right.dateAssigned || 0).getTime();
+      const safeLeftDate = Number.isNaN(leftDate) ? 0 : leftDate;
+      const safeRightDate = Number.isNaN(rightDate) ? 0 : rightDate;
+
+      return safeRightDate - safeLeftDate;
+    });
 };
 
 const employeeFor = (movement: any, kind: 'plantilla' | 'nonPlantilla'): any => {
