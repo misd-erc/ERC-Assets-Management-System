@@ -127,19 +127,13 @@ export const lookupAssetByPropertyNumber = async (propertyNumber: string): Promi
 export const getAssetRequestProcessors = async (): Promise<AssetRequestProcessor[]> => {
   const { systemUserId, sessionKey } = getAuthParams();
 
-  try {
-    const response = await axiosInstance.get<ApiResponse<AssetRequestProcessor[]>>('/AssetRequest/processors/all', {
-      params: {
-        ActionBySystemUserId: systemUserId,
-        SessionKey: sessionKey,
-      },
-    });
-
-    if (!response.data.success) return [];
-    return response.data.data || [];
-  } catch {
-    return [];
+  const response = await axiosInstance.get<ApiResponse<AssetRequestProcessor[]>>('/AssetRequest/processors/all', {
+    params: { ActionBySystemUserId: systemUserId, SessionKey: sessionKey },
+  });
+  if (!response.data.success || !Array.isArray(response.data.data)) {
+    throw new Error(response.data.message || 'Unable to load assignees.');
   }
+  return response.data.data;
 };
 
 export const createAssetRequest = async (

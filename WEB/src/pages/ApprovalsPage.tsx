@@ -60,7 +60,10 @@ export default function ApprovalsPage() {
     try {
       const [reqRes, procRes] = await Promise.all([
         getAllAssetRequests({ status: statusFilter as AssetRequestStatus | undefined, pageSize: 100 }),
-        getAssetRequestProcessors(),
+        getAssetRequestProcessors().catch(() => {
+          toast.error('Unable to load assignees.');
+          return [];
+        }),
       ]);
       setRows(reqRes.items);
       setProcessors(procRes.map((x) => ({ id: x.id, fullName: x.fullName })));
