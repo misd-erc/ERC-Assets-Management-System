@@ -86,39 +86,29 @@ namespace API.Controllers
                 .FirstOrDefaultAsync(x => x.Id == systemUserId && x.IsActive && !x.IsDeleted);
         }
 
-        private async Task<string> GetUserRoleNameAsync(long systemUserId, PortalDbContext context)
+        private static Task<bool> CanUseEmployeePortalAsync(long systemUserId, PortalDbContext context)
         {
-            var user = await GetSystemUserAsync(systemUserId, context);
-            if (user?.SystemRoleId == null) return string.Empty;
-
-            var role = await context.TblSystemRoles.FirstOrDefaultAsync(x => x.Id == user.SystemRoleId && x.IsActive && !x.IsDeleted);
-            return role?.RoleName ?? string.Empty;
+            var activeStatus = TblSystemUserStatus.Dictionary[TblSystemUserStatus.ACTIVE];
+            return context.TblSystemUsers.AnyAsync(user => user.Id == systemUserId &&
+                user.IsActive && !user.IsDeleted && user.StatusId == activeStatus);
         }
 
-        private async Task<bool> IsEmployeeAsync(long systemUserId, PortalDbContext context)
+        private static IQueryable<TblSystemUser> EligibleProcessors(PortalDbContext context)
         {
-            string role = await GetUserRoleNameAsync(systemUserId, context);
-            return role.Equals(TblSystemRole.EMPLOYEE, StringComparison.OrdinalIgnoreCase);
+            var eligibleRoles =
+                from scope in context.TblSystemRoleScopes
+                join role in context.TblSystemRoles on scope.RoleId equals role.Id
+                join module in context.TblSystemModules on scope.ModuleId equals module.Id
+                where scope.IsActive && !scope.IsDeleted && role.IsActive && !role.IsDeleted
+                    && module.IsActive && !module.IsDeleted && module.Acronym == APPROVAL_MODULE_ACRONYM
+                select scope.RoleId;
+
+            return context.TblSystemUsers.AsNoTracking().Where(user =>
+                user.IsActive && !user.IsDeleted && eligibleRoles.Contains(user.SystemRoleId));
         }
 
-        private async Task<bool> HasApprovalsModuleScopeAsync(long systemUserId, PortalDbContext context)
-        {
-            var user = await GetSystemUserAsync(systemUserId, context);
-            if (user?.SystemRoleId == null) return false;
-
-            var aprModuleId = await context.TblSystemModules
-                .Where(x => x.Acronym == APPROVAL_MODULE_ACRONYM && x.IsActive && !x.IsDeleted)
-                .Select(x => (long?)x.Id)
-                .FirstOrDefaultAsync();
-
-            if (!aprModuleId.HasValue) return false;
-
-            return await context.TblSystemRoleScopes.AnyAsync(x =>
-                x.RoleId == user.SystemRoleId &&
-                x.ModuleId == aprModuleId.Value &&
-                x.IsActive &&
-                !x.IsDeleted);
-        }
+        private static Task<bool> HasApprovalsModuleScopeAsync(long systemUserId, PortalDbContext context) =>
+            EligibleProcessors(context).AnyAsync(user => user.Id == systemUserId);
 
         private async Task<string?> GetUserFullNameAsync(long? systemUserId, PortalDbContext context)
         {
@@ -300,8 +290,8 @@ namespace API.Controllers
 
             try
             {
-                bool canAccess = await HasApprovalsModuleScopeAsync(model.ActionBySystemUserId, context)
-                    || await IsEmployeeAsync(model.ActionBySystemUserId, context);
+                bool canAccess = await CanUseEmployeePortalAsync(model.ActionBySystemUserId, context)
+                    || await HasApprovalsModuleScopeAsync(model.ActionBySystemUserId, context);
 
                 if (!canAccess)
                 {
@@ -309,37 +299,20 @@ namespace API.Controllers
                         ApiResponse<object>.Fail(ErrorCodes.FORBIDDEN, "You are not allowed to access this resource."));
                 }
 
-                var aprModuleId = await context.TblSystemModules
-                    .Where(x => x.Acronym == APPROVAL_MODULE_ACRONYM && x.IsActive && !x.IsDeleted)
-                    .Select(x => (long?)x.Id)
-                    .FirstOrDefaultAsync();
-
-                if (!aprModuleId.HasValue)
-                {
-                    return Ok(ApiResponse<object>.Ok(new List<object>(), "No processors configured."));
-                }
-
-                var roleIds = await context.TblSystemRoleScopes
-                    .Where(x => x.ModuleId == aprModuleId && x.IsActive && !x.IsDeleted)
-                    .Select(x => x.RoleId)
-                    .Where(x => x.HasValue)
-                    .Select(x => x!.Value)
-                    .Distinct()
-                    .ToListAsync();
-
-                var users = await context.TblSystemUsers
-                    .Where(x => x.IsActive && !x.IsDeleted && x.SystemRoleId.HasValue && roleIds.Contains(x.SystemRoleId.Value))
-                    .OrderBy(x => x.LastName)
-                    .ThenBy(x => x.FirstName)
+                // Names are decrypted by the entity getters and can only be sorted in memory.
+                var processors = await EligibleProcessors(context).ToListAsync();
+                var users = processors
                     .Select(x => new
                     {
                         id = x.Id,
                         firstName = x.FirstName,
                         lastName = x.LastName,
-                        fullName = ($"{x.FirstName} {x.LastName}").Trim(),
                         roleId = x.SystemRoleId,
                     })
-                    .ToListAsync();
+                    .OrderBy(x => x.lastName)
+                    .ThenBy(x => x.firstName)
+                    .Select(x => new { x.id, x.firstName, x.lastName, fullName = $"{x.firstName} {x.lastName}".Trim(), x.roleId })
+                    .ToList();
 
                 return Ok(ApiResponse<object>.Ok(users, "Eligible processors retrieved successfully."));
             }
@@ -365,16 +338,22 @@ namespace API.Controllers
 
             try
             {
-                if (!await IsEmployeeAsync(model.ActionBySystemUserId, context))
+                if (!await CanUseEmployeePortalAsync(model.ActionBySystemUserId, context))
                 {
                     return StatusCode(ApiStatusCode.Forbidden,
-                        ApiResponse<object>.Fail(ErrorCodes.FORBIDDEN, "Only employees can create asset requests."));
+                        ApiResponse<object>.Fail(ErrorCodes.FORBIDDEN, "An active employee portal account is required."));
                 }
 
                 if (model.Items.Any(i => string.IsNullOrWhiteSpace(i.PropertyNumber) || string.IsNullOrWhiteSpace(i.Remarks)))
                 {
                     return StatusCode(ApiStatusCode.BadRequest,
                         ApiResponse<object>.Fail(ErrorCodes.INVALID_INPUT, "Each item must include a property number and remarks."));
+                }
+
+                if (!await HasApprovalsModuleScopeAsync(model.AssignedCommitteeSystemUserId, context))
+                {
+                    return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_INPUT,
+                        "Select an assignee with access to Approval Request Management."));
                 }
 
                 int year = DateTime.UtcNow.Year;
