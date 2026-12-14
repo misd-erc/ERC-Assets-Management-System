@@ -2460,7 +2460,7 @@ namespace API.Controllers
                             }
                             else if (deliveryRecordItem.ItemTypeId == 2 || deliveryRecordItem.ItemTypeId == 3)
                             {
-                                string ptaGroup = deliveryRecordItem.ItemTypeId == 2 ? TblPTA.PPE : TblPTA.SE;
+                                string ptaGroup = TblAssetBookingItem.ResolveGroup(deliveryRecordItem.ItemTypeId, null, deliveryRecordItem.UnitCost);
 
                                 int quantity = (deliveryRecordItem.ItemQuantity ?? 1) > 0 ? (deliveryRecordItem.ItemQuantity ?? 1) : 1;
                                 for (int i = 0; i < quantity; i++)

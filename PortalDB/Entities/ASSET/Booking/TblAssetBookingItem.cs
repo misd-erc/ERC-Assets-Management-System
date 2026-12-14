@@ -19,6 +19,21 @@ namespace PortalDB.Entities.ASSET.Booking
         [NotMapped] public const string STATUS_CANCELLED = "Cancelled";
         #endregion
 
+        public static string ResolveGroup(long? itemTypeId, string? storedGroup, decimal? unitCost)
+        {
+            string group = itemTypeId switch
+            {
+                1 => GROUP_SUPPLY,
+                2 => GROUP_PPE,
+                3 => GROUP_SE,
+                _ => storedGroup ?? string.Empty
+            };
+            if (unitCost.HasValue && (group == GROUP_PPE || group == GROUP_SE))
+                return unitCost.Value >= 50_000m ? GROUP_PPE : GROUP_SE;
+
+            return group;
+        }
+
         [Key]
         [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
         [Column("AssetBookingItemId")]

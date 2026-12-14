@@ -207,6 +207,8 @@ export default function EmployeePortalPage() {
   const [showCreateRequestDialog, setShowCreateRequestDialog] = useState(false);
   const [draftItems, setDraftItems] = useState<RequestDraftItem[]>([{ propertyNumber: '', remarks: '' }]);
   const [committeeUsers, setCommitteeUsers] = useState<Array<{ id: number; fullName: string }>>([]);
+  const [assigneeStatus, setAssigneeStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [assigneeRetry, setAssigneeRetry] = useState(0);
   const [selectedCommitteeId, setSelectedCommitteeId] = useState<number | ''>('');
   const [isSubmittingRequest, setIsSubmittingRequest] = useState(false);
 
@@ -241,21 +243,32 @@ export default function EmployeePortalPage() {
     })();
   }, []);
 
-  const loadRequestDependencies = async () => {
-    const [reqRes, committeeRes] = await Promise.all([
-      getMyAssetRequests({ pageSize: 100 }),
-      getAssetRequestProcessors(),
-    ]);
-
+  const loadRequests = async () => {
+    const reqRes = await getMyAssetRequests({ pageSize: 100 });
     setMyRequests(reqRes.items);
-    setCommitteeUsers(committeeRes.map((x) => ({ id: x.id, fullName: x.fullName })));
   };
+
+  useEffect(() => {
+    if (!showCreateRequestDialog) return;
+    let cancelled = false;
+    setAssigneeStatus('loading');
+    setCommitteeUsers([]);
+    getAssetRequestProcessors().then(users => {
+      if (cancelled) return;
+      setCommitteeUsers(users);
+      setSelectedCommitteeId(id => users.some(user => user.id === id) ? id : '');
+      setAssigneeStatus('ready');
+    }).catch(() => {
+      if (!cancelled) setAssigneeStatus('error');
+    });
+    return () => { cancelled = true; };
+  }, [showCreateRequestDialog, assigneeRetry]);
 
   useEffect(() => {
     (async () => {
       setRequestsLoading(true);
       try {
-        await loadRequestDependencies();
+        await loadRequests();
       } finally {
         setRequestsLoading(false);
       }
@@ -385,7 +398,7 @@ export default function EmployeePortalPage() {
       setShowCreateRequestDialog(false);
       resetRequestDraft();
       setRequestsLoading(true);
-      await loadRequestDependencies();
+      await loadRequests();
       setActiveTab('requests');
     } finally {
       setIsSubmittingRequest(false);
@@ -799,13 +812,20 @@ export default function EmployeePortalPage() {
               <select
                 className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 value={selectedCommitteeId}
+                disabled={assigneeStatus !== 'ready' || committeeUsers.length === 0}
                 onChange={(e) => setSelectedCommitteeId(e.target.value ? Number(e.target.value) : '')}
               >
-                <option value="">Select assignee</option>
+                <option value="">{assigneeStatus === 'loading' ? 'Loading assignees…'
+                  : assigneeStatus === 'error' ? 'Unable to load assignees'
+                  : committeeUsers.length === 0 ? 'No users have Approval Request Management access'
+                  : 'Select assignee'}</option>
                 {committeeUsers.map((u) => (
                   <option key={u.id} value={u.id}>{u.fullName}</option>
                 ))}
               </select>
+              {assigneeStatus === 'error' && (
+                <Button variant="outline" size="sm" onClick={() => setAssigneeRetry(value => value + 1)}>Retry</Button>
+              )}
             </div>
 
             <div className="space-y-3">
@@ -878,7 +898,7 @@ export default function EmployeePortalPage() {
 
             <div className="flex items-center justify-between gap-2">
               <Button variant="outline" onClick={addDraftItem}>Add Item</Button>
-              <Button onClick={handleSubmitRequest} disabled={isSubmittingRequest}>
+              <Button onClick={handleSubmitRequest} disabled={isSubmittingRequest || assigneeStatus !== 'ready' || !selectedCommitteeId}>
                 {isSubmittingRequest ? 'Submitting...' : 'Submit Request'}
               </Button>
             </div>

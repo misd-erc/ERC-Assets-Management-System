@@ -34,21 +34,11 @@ namespace API.Controllers
             _editTools = editTools;
         }
 
-        private static string MapBookingGroup(long? itemTypeId, string? fallbackGroup)
+        private async Task<string> ResolveBookingGroupAsync(TblAssetBookingItem item, PortalDbContext context, decimal? unitCost = null)
         {
-            return itemTypeId switch
-            {
-                1 => TblAssetBookingItem.GROUP_SUPPLY,
-                2 => TblAssetBookingItem.GROUP_PPE,
-                3 => TblAssetBookingItem.GROUP_SE,
-                _ => fallbackGroup ?? string.Empty
-            };
-        }
+            if (item.Status != TblAssetBookingItem.STATUS_PENDING)
+                return item.Group ?? string.Empty;
 
-        private async Task<string> ResolveBookingGroupAsync(TblAssetBookingItem item, PortalDbContext context)
-        {
-            // DeliveryRecordItemId is the source of truth for mixed PPE/SE IARs.
-            // AssetBookingItemGroup is a snapshot and may be stale when an IAR is edited.
             long? sourceItemTypeId = item.DeliveryRecordItemId.HasValue
                 ? await context.TblDeliveryRecordItems
                     .AsNoTracking()
@@ -57,7 +47,7 @@ namespace API.Controllers
                     .FirstOrDefaultAsync()
                 : null;
 
-            return MapBookingGroup(sourceItemTypeId, item.Group);
+            return TblAssetBookingItem.ResolveGroup(sourceItemTypeId, item.Group, unitCost ?? item.UnitCost);
         }
 
         private async Task<Dictionary<long, string>> ResolveBookingGroupsAsync(
@@ -80,11 +70,11 @@ namespace API.Controllers
 
             return itemList.ToDictionary(
                 x => x.Id,
-                x => MapBookingGroup(
+                x => x.Status != TblAssetBookingItem.STATUS_PENDING ? x.Group ?? string.Empty : TblAssetBookingItem.ResolveGroup(
                     x.DeliveryRecordItemId.HasValue && sourceItemTypes.TryGetValue(x.DeliveryRecordItemId.Value, out long? itemTypeId)
                         ? itemTypeId
                         : null,
-                    x.Group));
+                    x.Group, x.UnitCost));
         }
 
         private async Task<BookingItemResponseModel> ToResponseModelAsync(
@@ -329,7 +319,8 @@ namespace API.Controllers
                     return StatusCode(ApiStatusCode.Conflict, ApiResponse<object>.Conflict("This item has already been booked or cancelled."));
                 }
 
-                string bookingGroup = await ResolveBookingGroupAsync(stagedItem, context);
+                decimal? unitCost = model.UnitCost ?? stagedItem.UnitCost;
+                string bookingGroup = await ResolveBookingGroupAsync(stagedItem, context, unitCost);
                 if (bookingGroup != TblAssetBookingItem.GROUP_PPE && bookingGroup != TblAssetBookingItem.GROUP_SE)
                 {
                     await transaction.RollbackAsync();
@@ -344,14 +335,14 @@ namespace API.Controllers
                 {
                     Group = bookingGroup,
                     PropertyNumber = model.PropertyNumber ?? stagedItem.SuggestedPropertyNumber,
-                    CategoryId = model.CategoryId ?? stagedItem.CategoryId,
+                    CategoryId = model.CategoryId ?? ((await _getTools.PTA.GetTblPTACategoryAsync(stagedItem.CategoryId, context))?.Module == bookingGroup ? stagedItem.CategoryId : null),
                     LegendId = model.LegendId,
                     Description = model.Description ?? stagedItem.Description,
                     Brand = model.Brand,
                     Model = model.Model,
                     SerialNumber = model.SerialNumber,
                     UnitOfMeasurement = unitName,
-                    UnitValue = (double?)(model.UnitCost ?? stagedItem.UnitCost),
+                    UnitValue = (double?)unitCost,
                     DateAcquired = stagedItem.DeliveryDate,
                     FiscalDate = stagedItem.DeliveryDate,
                     IsActive = true
@@ -379,7 +370,7 @@ namespace API.Controllers
                     await _editTools.PTA.EditTblPTAMovementAsync(movement, model.ActionBySystemUserId, context, isBatch: false);
                 }
 
-                int rowsAffected = await _editTools.Booking.MarkBookedAsync(model.BookingItemId, null, ptaId, model.ActionBySystemUserId, context);
+                int rowsAffected = await _editTools.Booking.MarkBookedAsync(model.BookingItemId, null, ptaId, model.ActionBySystemUserId, context, bookingGroup, unitCost);
 
                 if (rowsAffected == 0)
                 {

@@ -19,7 +19,7 @@ interface Props {
 
 export const BookPTAItemModal = ({ item, onClose, onSuccess }: Props) => {
   const { units, fetchSupplyUnits } = useSupplyUnit();
-  const [categories, setCategories] = useState<{ id: number; name: string }[]>([]);
+  const [categories, setCategories] = useState<{ id: number; name: string; module?: string }[]>([]);
   const [legends, setLegends] = useState<{ id: number; name: string; description?: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -34,13 +34,13 @@ export const BookPTAItemModal = ({ item, onClose, onSuccess }: Props) => {
     model: '',
     specification: '',
     measurementUnitId: 0,
-    unitCost: 0,
+    unitCost: '',
   });
 
   useEffect(() => {
     if (item) {
       fetchSupplyUnits();
-      getCategories(item.group).then(setCategories);
+      getCategories().then(setCategories);
       getLegends().then(setLegends);
 
       setForm({
@@ -53,13 +53,17 @@ export const BookPTAItemModal = ({ item, onClose, onSuccess }: Props) => {
         model: '',
         specification: item.specification || '',
         measurementUnitId: item.measurementUnitId || item.measurementUnit?.id || 0,
-        unitCost: item.unitCost || 0,
+        unitCost: item.unitCost?.toString() ?? '',
       });
       setSubmitted(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item]);
 
+  const unitCost = form.unitCost === '' ? undefined : Number(form.unitCost);
+  const group = unitCost == null ? item?.group : unitCost >= 50_000 ? 'PPE' : 'SE';
+  const groupCategories = categories.filter(category => category.module === group);
+  const categoryId = groupCategories.find(category => category.id === form.categoryId)?.id;
   const err = (cond: boolean) => cond ? 'border-red-500 focus-visible:ring-red-500' : '';
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -77,7 +81,7 @@ export const BookPTAItemModal = ({ item, onClose, onSuccess }: Props) => {
       await bookPTAItem({
         bookingItemId: item.id,
         propertyNumber: form.propertyNumber.trim() || undefined,
-        categoryId: form.categoryId || null,
+        categoryId: categoryId ?? null,
         legendId: form.legendId || null,
         serialNumber: form.serialNumber.trim(),
         description: form.description.trim(),
@@ -85,7 +89,7 @@ export const BookPTAItemModal = ({ item, onClose, onSuccess }: Props) => {
         model: form.model.trim(),
         specification: form.specification.trim() || undefined,
         measurementUnitId: form.measurementUnitId || null,
-        unitCost: form.unitCost,
+        unitCost,
       });
       toast.success('Asset has been booked');
       onSuccess();
@@ -101,9 +105,9 @@ export const BookPTAItemModal = ({ item, onClose, onSuccess }: Props) => {
     <Dialog open={!!item} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Book {item?.group} Asset</DialogTitle>
+          <DialogTitle>Book {group} Asset</DialogTitle>
           <DialogDescription>
-            Review and complete the details before moving this item into the {item?.group} asset registry.
+            Review and complete the details before moving this item into the {group} asset registry.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -120,11 +124,11 @@ export const BookPTAItemModal = ({ item, onClose, onSuccess }: Props) => {
               <Label>Category</Label>
               <select
                 className="w-full border rounded px-3 py-2 text-sm bg-background"
-                value={form.categoryId}
+                value={categoryId ?? 0}
                 onChange={(e) => setForm(f => ({ ...f, categoryId: Number(e.target.value) }))}
               >
                 <option value={0}>Select Category</option>
-                {categories.map(c => (
+                {groupCategories.map(c => (
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
               </select>
@@ -210,10 +214,11 @@ export const BookPTAItemModal = ({ item, onClose, onSuccess }: Props) => {
               <Label>Unit Cost</Label>
               <Input
                 type="number"
+                required={item?.unitCost != null}
                 min="0"
                 step="0.01"
                 value={form.unitCost}
-                onChange={(e) => setForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
+                onChange={(e) => setForm(f => ({ ...f, unitCost: e.target.value }))}
               />
             </div>
           </div>
