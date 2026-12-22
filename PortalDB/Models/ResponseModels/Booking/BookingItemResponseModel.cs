@@ -8,6 +8,7 @@ namespace PortalDB.Models.ResponseModels.Booking
     {
         public long Id { get; set; }
         public string Group { get; set; } = string.Empty;
+        public bool IsTransferred { get; set; }
         public string Status { get; set; } = string.Empty;
 
         public long? SupplyIARId { get; set; }

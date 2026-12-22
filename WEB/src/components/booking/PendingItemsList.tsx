@@ -2,7 +2,8 @@ import { useState, useEffect, useImperativeHandle, forwardRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Input } from '../ui/input';
 import { Button } from '../ui/button';
-import { Loader2, Search, PackageCheck, Ban } from 'lucide-react';
+import { ArrowLeftRight, Loader2, Search, PackageCheck, Ban } from 'lucide-react';
+import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
 import {
@@ -15,7 +16,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '../ui/alert-dialog';
-import { getPendingBookingItems, cancelBookingItem } from '@/api/booking/bookingApi';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
+import { getPendingBookingItems, cancelBookingItem, transferBookingItem } from '@/api/booking/bookingApi';
 import { BookingGroup, PendingBookingItem } from '@/types/booking';
 import { formatCurrency } from '@/utils/formatters';
 import { BookSupplyItemModal } from './BookSupplyItemModal';
@@ -39,6 +41,8 @@ export const PendingItemsList = forwardRef<PendingItemsListRef, PendingItemsList
     const [bookingItem, setBookingItem] = useState<PendingBookingItem | null>(null);
     const [cancellingItem, setCancellingItem] = useState<PendingBookingItem | null>(null);
     const [cancelling, setCancelling] = useState(false);
+    const [transferItem, setTransferItem] = useState<PendingBookingItem | null>(null);
+    const [transferringTo, setTransferringTo] = useState<BookingGroup | null>(null);
 
     const loadItems = async (search?: string) => {
       try {
@@ -67,6 +71,26 @@ export const PendingItemsList = forwardRef<PendingItemsListRef, PendingItemsList
       setBookingItem(null);
       loadItems();
       onBooked();
+    };
+
+    const handleTransfer = async (destination: BookingGroup) => {
+      if (!transferItem || transferringTo) return;
+      setTransferringTo(destination);
+      try {
+        await transferBookingItem(transferItem.id, group, destination);
+        setTransferItem(null);
+        toast.success(`Transferred to ${destination}`);
+        onBooked();
+      } catch (error) {
+        const message = isAxiosError(error) ? error.response?.data?.message : undefined;
+        toast.error(message || (error instanceof Error ? error.message : 'Failed to transfer booking item'));
+        if (isAxiosError(error) && [404, 409].includes(error.response?.status ?? 0)) {
+          setTransferItem(null);
+          onBooked();
+        }
+      } finally {
+        setTransferringTo(null);
+      }
     };
 
     const confirmCancel = async () => {
@@ -163,6 +187,10 @@ export const PendingItemsList = forwardRef<PendingItemsListRef, PendingItemsList
                               <PackageCheck className="w-4 h-4 mr-1" />
                               Book
                             </Button>
+                            <Button variant="ghost" size="sm" onClick={() => setTransferItem(item)}>
+                              <ArrowLeftRight className="w-4 h-4 mr-1" />
+                              Transfer
+                            </Button>
                             <Button
                               variant="ghost"
                               size="sm"
@@ -196,6 +224,27 @@ export const PendingItemsList = forwardRef<PendingItemsListRef, PendingItemsList
             onSuccess={handleBookSuccess}
           />
         )}
+
+        <Dialog open={!!transferItem} onOpenChange={(open) => !open && !transferringTo && setTransferItem(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Transfer pending item</DialogTitle>
+              <DialogDescription>
+                Choose where to move <strong>{transferItem?.description || transferItem?.code}</strong> from {group}.
+                {group === 'Supply' && (transferItem?.quantity ?? 0) > 1 &&
+                  ` All ${transferItem?.quantity} units will move. Each unit will be booked separately.`}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              {(['Supply', 'PPE', 'SE'] as const).filter(destination => destination !== group).map(destination => (
+                <Button key={destination} variant="outline" disabled={!!transferringTo} onClick={() => handleTransfer(destination)}>
+                  {transferringTo === destination && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+                  Move to {destination}
+                </Button>
+              ))}
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         <AlertDialog open={!!cancellingItem} onOpenChange={(open) => !open && setCancellingItem(null)}>
           <AlertDialogContent>
