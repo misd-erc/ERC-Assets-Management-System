@@ -105,6 +105,7 @@ namespace PortalDB.Migrations
                         .HasColumnName("AssetBookingItemSpecification");
 
                     b.Property<string>("Status")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)")
@@ -121,6 +122,12 @@ namespace PortalDB.Migrations
                     b.Property<long?>("SupplyIARId")
                         .HasColumnType("bigint")
                         .HasColumnName("SupplyIARId");
+
+                    b.Property<string>("TransferGroup")
+                        .IsConcurrencyToken()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasColumnName("AssetBookingItemTransferGroup");
 
                     b.Property<decimal?>("UnitCost")
                         .HasColumnType("decimal(18,2)")

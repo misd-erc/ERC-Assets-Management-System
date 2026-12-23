@@ -36,8 +36,8 @@ namespace API.Controllers
 
         private async Task<string> ResolveBookingGroupAsync(TblAssetBookingItem item, PortalDbContext context, decimal? unitCost = null)
         {
-            if (item.Status != TblAssetBookingItem.STATUS_PENDING)
-                return item.Group ?? string.Empty;
+            if (item.TransferGroup != null || item.Status != TblAssetBookingItem.STATUS_PENDING)
+                return item.EffectiveGroup(null);
 
             long? sourceItemTypeId = item.DeliveryRecordItemId.HasValue
                 ? await context.TblDeliveryRecordItems
@@ -47,7 +47,7 @@ namespace API.Controllers
                     .FirstOrDefaultAsync()
                 : null;
 
-            return TblAssetBookingItem.ResolveGroup(sourceItemTypeId, item.Group, unitCost ?? item.UnitCost);
+            return item.EffectiveGroup(sourceItemTypeId, unitCost);
         }
 
         private async Task<Dictionary<long, string>> ResolveBookingGroupsAsync(
@@ -70,11 +70,10 @@ namespace API.Controllers
 
             return itemList.ToDictionary(
                 x => x.Id,
-                x => x.Status != TblAssetBookingItem.STATUS_PENDING ? x.Group ?? string.Empty : TblAssetBookingItem.ResolveGroup(
+                x => x.EffectiveGroup(
                     x.DeliveryRecordItemId.HasValue && sourceItemTypes.TryGetValue(x.DeliveryRecordItemId.Value, out long? itemTypeId)
                         ? itemTypeId
-                        : null,
-                    x.Group, x.UnitCost));
+                        : null));
         }
 
         private async Task<BookingItemResponseModel> ToResponseModelAsync(
@@ -85,19 +84,22 @@ namespace API.Controllers
             var iar = item.SupplyIARId.HasValue ? await _getTools.Supply.GetTblSupplyIARAsync(item.SupplyIARId, context) : null;
             var deliveryRecord = item.DeliveryRecordId.HasValue ? await _getTools.Supply.GetTblDeliveryRecordAsync(item.DeliveryRecordId, context) : null;
             string group = resolvedGroup ?? await ResolveBookingGroupAsync(item, context);
+            var category = await _getTools.PTA.GetTblPTACategoryAsync(item.CategoryId, context);
+            bool categoryMatches = item.TransferGroup == null || category?.Module == group;
 
             return new BookingItemResponseModel
             {
                 Id = item.Id,
                 Group = group,
+                IsTransferred = item.TransferGroup != null,
                 Status = item.Status,
                 SupplyIARId = item.SupplyIARId,
                 IARNumber = iar?.IARNumber,
                 DeliveryRecordId = item.DeliveryRecordId,
                 DRNumber = deliveryRecord?.DRNumber,
                 UnitSequence = item.UnitSequence,
-                Category = await _getTools.PTA.GetTblPTACategoryAsync(item.CategoryId, context),
-                CategoryId = item.CategoryId,
+                Category = categoryMatches ? category : null,
+                CategoryId = categoryMatches ? item.CategoryId : null,
                 Code = item.Code ?? string.Empty,
                 Description = item.Description ?? string.Empty,
                 Specification = item.Specification,
@@ -225,6 +227,51 @@ namespace API.Controllers
         #endregion
 
         #region POST
+        [HttpPost("pending/{id}/transfer")]
+        [ValidateSessionToken]
+        [ValidateModelRequiredFields]
+        public async Task<IActionResult> TransferBookingItem([FromBody] TransferBookingItemQueryParams model, [FromRoute] long id)
+        {
+            if (model.DestinationGroup is not (TblAssetBookingItem.GROUP_SUPPLY or TblAssetBookingItem.GROUP_PPE or TblAssetBookingItem.GROUP_SE)
+                || model.SourceGroup == model.DestinationGroup)
+                return BadRequest(ApiResponse<object>.BadRequest("Choose a different destination booking group."));
+
+            await using var context = new PortalDbContext(_options);
+            try
+            {
+                var item = await context.TblAssetBookingItems.AsTracking().SingleOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+                if (item == null)
+                    return NotFound(ApiResponse<object>.NotFound("Booking item not found."));
+
+                var source = item.DeliveryRecordItemId.HasValue
+                    ? await context.TblDeliveryRecordItems.AsNoTracking().FirstOrDefaultAsync(x => x.Id == item.DeliveryRecordItemId && !x.IsDeleted)
+                    : null;
+                if (item.Status != TblAssetBookingItem.STATUS_PENDING || model.SourceGroup != item.EffectiveGroup(source?.ItemTypeId))
+                    return Conflict(ApiResponse<object>.Conflict("This booking item has changed. Refresh the list and try again."));
+                if (model.SourceGroup == TblAssetBookingItem.GROUP_SUPPLY && !(item.Quantity > 0))
+                    return BadRequest(ApiResponse<object>.BadRequest("A positive quantity is required to transfer a supply item."));
+
+                item.CodeEncrypted ??= source?.CodeEncrypted;
+                item.SpecificationEncrypted ??= source?.ItemSpecificationEncrypted;
+                item.VendorId ??= source?.VendorId;
+                item.ReorderPoint ??= source?.ReorderPoint;
+                item.StorageLocationId ??= source?.StorageLocationId;
+                context.TblAssetBookingItems.AddRange(item.TransferTo(model.DestinationGroup));
+                await context.SaveChangesAsync();
+                await AuditTrailTool.LogActivityAsync(_options, $"Transferred booking item {id} from {model.SourceGroup} to {model.DestinationGroup}", actionBy: model.ActionBySystemUserId);
+                return Ok(ApiResponse<object>.Ok("Booking item transferred."));
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Conflict(ApiResponse<object>.Conflict("This booking item has changed. Refresh the list and try again."));
+            }
+            catch (Exception ex)
+            {
+                await ErrorTool.ErrorLogAsync(new PortalDbContext(_options), ex, nameof(BookingController));
+                return StatusCode(ApiStatusCode.InternalServerError, ApiResponse<object>.Fail(ErrorCodes.SERVER_ERROR, "An error occurred while transferring this item."));
+            }
+        }
+
         [HttpPost("supply/book")]
         [ValidateSessionToken]
         [ValidateModelRequiredFields]
@@ -250,6 +297,12 @@ namespace API.Controllers
                 }
 
                 string? code = model.Code ?? stagedItem.Code;
+                if (await ResolveBookingGroupAsync(stagedItem, context) != TblAssetBookingItem.GROUP_SUPPLY)
+                    return Conflict(ApiResponse<object>.Conflict("This item is no longer pending in Supply."));
+
+                long? categoryId = model.CategoryId ?? stagedItem.CategoryId;
+                if (stagedItem.TransferGroup != null && (await _getTools.PTA.GetTblPTACategoryAsync(categoryId, context))?.Module != TblAssetBookingItem.GROUP_SUPPLY)
+                    categoryId = null;
                 string? description = model.Description ?? stagedItem.Description;
                 int quantity = model.Quantity ?? stagedItem.Quantity ?? 0;
 
@@ -262,7 +315,7 @@ namespace API.Controllers
                 {
                     Code = code,
                     IARId = stagedItem.SupplyIARId,
-                    CategoryId = model.CategoryId ?? stagedItem.CategoryId,
+                    CategoryId = categoryId,
                     Description = description,
                     MeasurementUnitId = model.MeasurementUnitId ?? stagedItem.MeasurementUnitId,
                     UnitCost = model.UnitCost ?? stagedItem.UnitCost,
@@ -274,7 +327,7 @@ namespace API.Controllers
 
                 long finalizedSupplyItemId = await _editTools.Supply.EditTblSupplyItemAsync(newSupplyItem, model.ActionBySystemUserId, context);
 
-                int rowsAffected = await _editTools.Booking.MarkBookedAsync(model.BookingItemId, finalizedSupplyItemId, null, model.ActionBySystemUserId, context);
+                int rowsAffected = await _editTools.Booking.MarkBookedAsync(stagedItem, finalizedSupplyItemId, null, model.ActionBySystemUserId, context, TblAssetBookingItem.GROUP_SUPPLY);
 
                 if (rowsAffected == 0)
                 {
@@ -320,6 +373,8 @@ namespace API.Controllers
                 }
 
                 decimal? unitCost = model.UnitCost ?? stagedItem.UnitCost;
+                if (model.SourceGroup != null && model.SourceGroup != await ResolveBookingGroupAsync(stagedItem, context))
+                    return Conflict(ApiResponse<object>.Conflict("This item's booking group has changed. Refresh the list and try again."));
                 string bookingGroup = await ResolveBookingGroupAsync(stagedItem, context, unitCost);
                 if (bookingGroup != TblAssetBookingItem.GROUP_PPE && bookingGroup != TblAssetBookingItem.GROUP_SE)
                 {
@@ -370,7 +425,7 @@ namespace API.Controllers
                     await _editTools.PTA.EditTblPTAMovementAsync(movement, model.ActionBySystemUserId, context, isBatch: false);
                 }
 
-                int rowsAffected = await _editTools.Booking.MarkBookedAsync(model.BookingItemId, null, ptaId, model.ActionBySystemUserId, context, bookingGroup, unitCost);
+                int rowsAffected = await _editTools.Booking.MarkBookedAsync(stagedItem, null, ptaId, model.ActionBySystemUserId, context, bookingGroup, unitCost);
 
                 if (rowsAffected == 0)
                 {

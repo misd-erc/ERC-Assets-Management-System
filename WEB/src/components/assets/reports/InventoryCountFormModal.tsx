@@ -169,7 +169,7 @@ const pdfStyles = StyleSheet.create({
     footerRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },
     signatureCol: { width: '45%' },
     footerLabel: { fontSize: 8, marginBottom: 12 },
-    signatureLine: { borderTopWidth: 1, borderTopColor: '#000', paddingTop: 2, textAlign: 'center', fontSize: 7 },
+    signatureLine: { borderBottomWidth: 1, borderBottomColor: '#000', paddingBottom: 2, marginBottom: 2, textAlign: 'center', fontSize: 7 },
 });
 
 interface ICFRow {
@@ -215,11 +215,13 @@ interface ICFDocumentProps {
     sheetNo: string;
     sheetOf: string;
     preparedBy: string;
+    preparedByPosition: string;
     reviewedBy: string;
+    reviewedByPosition: string;
 }
 
 const ICFDocument: React.FC<ICFDocumentProps> = ({
-    rows, group, accountGroup, sheetNo, sheetOf, preparedBy, reviewedBy,
+    rows, group, accountGroup, sheetNo, sheetOf, preparedBy, preparedByPosition, reviewedBy, reviewedByPosition,
 }) => {
     const MIN_ROWS = 15;
     const padded = rows.length < MIN_ROWS
@@ -308,16 +310,16 @@ const ICFDocument: React.FC<ICFDocumentProps> = ({
                     ))}
                 </View>
 
-                <View style={pdfStyles.footerRow}>
+                <View style={pdfStyles.footerRow} wrap={false}>
                     <View style={pdfStyles.signatureCol}>
                         <Text style={pdfStyles.footerLabel}>Prepared By:</Text>
                         <Text style={pdfStyles.signatureLine}>{preparedBy || ' '}</Text>
-                        <Text style={[pdfStyles.signatureLine, { borderTopWidth: 0, paddingTop: 0 }]}>Clerk of Court / OIC</Text>
+                        <Text style={pdfStyles.cellText}>{preparedByPosition}</Text>
                     </View>
                     <View style={pdfStyles.signatureCol}>
                         <Text style={pdfStyles.footerLabel}>Reviewed By:</Text>
                         <Text style={pdfStyles.signatureLine}>{reviewedBy || ' '}</Text>
-                        <Text style={[pdfStyles.signatureLine, { borderTopWidth: 0, paddingTop: 0 }]}>Inventory Committee</Text>
+                        <Text style={pdfStyles.cellText}>{reviewedByPosition}</Text>
                     </View>
                 </View>
             </Page>
@@ -350,7 +352,9 @@ export function InventoryCountFormModal({ isOpen, onClose }: InventoryCountFormM
     const [sheetNo, setSheetNo] = useState('1');
     const [sheetOf, setSheetOf] = useState('1');
     const [preparedBy, setPreparedBy] = useState('');
+    const [preparedByPosition, setPreparedByPosition] = useState('');
     const [reviewedBy, setReviewedBy] = useState('');
+    const [reviewedByPosition, setReviewedByPosition] = useState('');
 
     const fetchAssets = useCallback(async (
         grp: AssetGroup,
@@ -445,6 +449,20 @@ export function InventoryCountFormModal({ isOpen, onClose }: InventoryCountFormM
         [assets, selectedIds],
     );
 
+    const generateReport = () => pdf(
+        <ICFDocument
+            rows={buildRows(selectedAssets)}
+            group={group}
+            accountGroup={accountGroup}
+            sheetNo={sheetNo}
+            sheetOf={sheetOf}
+            preparedBy={preparedBy}
+            preparedByPosition={preparedByPosition.trim()}
+            reviewedBy={reviewedBy}
+            reviewedByPosition={reviewedByPosition.trim()}
+        />
+    ).toBlob();
+
     const handlePrint = async () => {
         if (selectedAssets.length === 0) {
             toast.warning('Select at least one asset to generate the form');
@@ -452,18 +470,7 @@ export function InventoryCountFormModal({ isOpen, onClose }: InventoryCountFormM
         }
         setPrinting(true);
         try {
-            const rows = buildRows(selectedAssets);
-            const blob = await pdf(
-                <ICFDocument
-                    rows={rows}
-                    group={group}
-                    accountGroup={accountGroup}
-                    sheetNo={sheetNo}
-                    sheetOf={sheetOf}
-                    preparedBy={preparedBy}
-                    reviewedBy={reviewedBy}
-                />
-            ).toBlob();
+            const blob = await generateReport();
 
             const url = URL.createObjectURL(blob);
             const iframe = document.createElement('iframe');
@@ -498,18 +505,7 @@ export function InventoryCountFormModal({ isOpen, onClose }: InventoryCountFormM
         }
         setSaving(true);
         try {
-            const rows = buildRows(selectedAssets);
-            const blob = await pdf(
-                <ICFDocument
-                    rows={rows}
-                    group={group}
-                    accountGroup={accountGroup}
-                    sheetNo={sheetNo}
-                    sheetOf={sheetOf}
-                    preparedBy={preparedBy}
-                    reviewedBy={reviewedBy}
-                />
-            ).toBlob();
+            const blob = await generateReport();
 
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -796,6 +792,14 @@ export function InventoryCountFormModal({ isOpen, onClose }: InventoryCountFormM
                                 <div className="col-span-2 space-y-1">
                                     <Label className="text-xs text-muted-foreground">Reviewed By</Label>
                                     <Input value={reviewedBy} onChange={(e) => setReviewedBy(e.target.value)} placeholder="Name" className="text-sm" />
+                                </div>
+                                <div className="col-span-2 space-y-1">
+                                    <Label htmlFor="icf-preparer-position" className="text-xs text-muted-foreground">Preparer’s Position</Label>
+                                    <Input id="icf-preparer-position" value={preparedByPosition} onChange={(e) => setPreparedByPosition(e.target.value)} className="text-sm" />
+                                </div>
+                                <div className="col-span-2 space-y-1">
+                                    <Label htmlFor="icf-reviewer-position" className="text-xs text-muted-foreground">Reviewer’s Position</Label>
+                                    <Input id="icf-reviewer-position" value={reviewedByPosition} onChange={(e) => setReviewedByPosition(e.target.value)} className="text-sm" />
                                 </div>
                             </div>
                         </div>

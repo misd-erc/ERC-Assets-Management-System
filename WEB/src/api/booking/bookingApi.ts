@@ -12,6 +12,7 @@ import {
 const mapBookingItem = (raw: any): PendingBookingItem => ({
   id: raw.id,
   group: raw.group,
+  isTransferred: raw.isTransferred,
   status: raw.status,
   supplyIARId: raw.supplyIARId,
   iarNumber: raw.iarNumber,
@@ -126,4 +127,14 @@ export const cancelBookingItem = async (id: number): Promise<void> => {
   });
 
   if (!response.data.success) throw new Error(response.data.message || 'Failed to cancel booking item');
+};
+
+export const transferBookingItem = async (
+  id: number, sourceGroup: BookingGroup, destinationGroup: BookingGroup
+): Promise<void> => {
+  const { systemUserId, sessionKey } = getAuthParams();
+  const response = await axiosInstance.post<ApiResponse<object>>(`/Booking/pending/${id}/transfer`, {
+    sourceGroup, destinationGroup, ActionBySystemUserId: systemUserId, SessionKey: sessionKey,
+  });
+  if (!response.data.success) throw new Error(response.data.message || 'Failed to transfer booking item');
 };

@@ -6,6 +6,7 @@ namespace PortalDB.Models.QueryParams.Booking
     public class BookPTAItemQueryParams
     {
         [Required] public long BookingItemId { get; set; }
+        public string? SourceGroup { get; set; }
         public string? PropertyNumber { get; set; }
         public long? CategoryId { get; set; }
         public long? LegendId { get; set; }

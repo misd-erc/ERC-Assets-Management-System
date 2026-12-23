@@ -61,7 +61,7 @@ export const BookPTAItemModal = ({ item, onClose, onSuccess }: Props) => {
   }, [item]);
 
   const unitCost = form.unitCost === '' ? undefined : Number(form.unitCost);
-  const group = unitCost == null ? item?.group : unitCost >= 50_000 ? 'PPE' : 'SE';
+  const group = item?.isTransferred || unitCost == null ? item?.group : unitCost >= 50_000 ? 'PPE' : 'SE';
   const groupCategories = categories.filter(category => category.module === group);
   const categoryId = groupCategories.find(category => category.id === form.categoryId)?.id;
   const err = (cond: boolean) => cond ? 'border-red-500 focus-visible:ring-red-500' : '';
@@ -80,6 +80,7 @@ export const BookPTAItemModal = ({ item, onClose, onSuccess }: Props) => {
       setSaving(true);
       await bookPTAItem({
         bookingItemId: item.id,
+        sourceGroup: item.group,
         propertyNumber: form.propertyNumber.trim() || undefined,
         categoryId: categoryId ?? null,
         legendId: form.legendId || null,
