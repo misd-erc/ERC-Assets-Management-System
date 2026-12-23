@@ -43,6 +43,42 @@ namespace PortalDB.Entities.ASSET.Booking
         [MaxLength(20)]
         public string? Group { get; set; }
 
+        [Column("AssetBookingItemTransferGroup")]
+        [ConcurrencyCheck, MaxLength(20)]
+        public string? TransferGroup { get; set; }
+
+        public string EffectiveGroup(long? sourceItemTypeId, decimal? unitCost = null) =>
+            Status == STATUS_PENDING
+                ? TransferGroup ?? ResolveGroup(sourceItemTypeId, Group, unitCost ?? UnitCost)
+                : Group ?? string.Empty;
+
+        // Supply is staged by quantity. Each property asset needs its own booking and serial number.
+        public List<TblAssetBookingItem> TransferTo(string destination)
+        {
+            TransferGroup = destination;
+            if (destination == GROUP_SUPPLY || UnitSequence.HasValue)
+                return [];
+
+            int quantity = Quantity ?? 1;
+            string? code = Code;
+            Quantity = 1;
+            UnitSequence = 1;
+            if (!string.IsNullOrWhiteSpace(code))
+                SuggestedPropertyNumber = $"{code}-001";
+
+            var additionalUnits = new List<TblAssetBookingItem>();
+            for (int index = 1; index < quantity; index++)
+            {
+                var unit = (TblAssetBookingItem)MemberwiseClone();
+                unit.Id = 0;
+                unit.UnitSequence = index + 1;
+                if (!string.IsNullOrWhiteSpace(code))
+                    unit.SuggestedPropertyNumber = $"{code}-{index + 1:D3}";
+                additionalUnits.Add(unit);
+            }
+            return additionalUnits;
+        }
+
         [Column("SupplyIARId")]
         public long? SupplyIARId { get; set; }
 
@@ -116,6 +152,7 @@ namespace PortalDB.Entities.ASSET.Booking
         }
 
         [Column("AssetBookingItemStatus")]
+        [ConcurrencyCheck]
         [MaxLength(20)]
         public string Status { get; set; } = STATUS_PENDING;
 

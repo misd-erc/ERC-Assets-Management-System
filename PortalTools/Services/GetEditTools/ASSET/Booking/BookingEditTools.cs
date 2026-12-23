@@ -85,13 +85,13 @@ namespace PortalTools.Services.GetEditTools.ASSET.Booking
         /// Conditionally transitions a staged item to Booked, guarded by Status == Pending so a raced
         /// double-book/cancel is detected via the returned affected-row count instead of a lock.
         /// </summary>
-        public async Task<int> MarkBookedAsync(long id, long? finalizedSupplyItemId, long? finalizedPTAId, long actionBySystemUserId, PortalDbContext context, string? group = null, decimal? unitCost = null)
+        public async Task<int> MarkBookedAsync(TblAssetBookingItem item, long? finalizedSupplyItemId, long? finalizedPTAId, long actionBySystemUserId, PortalDbContext context, string group, decimal? unitCost = null)
         {
             int rowsAffected = await context.TblAssetBookingItems
-                .Where(x => x.Id == id && x.Status == TblAssetBookingItem.STATUS_PENDING)
+                .Where(x => x.Id == item.Id && x.Status == TblAssetBookingItem.STATUS_PENDING && x.TransferGroup == item.TransferGroup)
                 .ExecuteUpdateAsync(u => u
                     .SetProperty(x => x.Status, TblAssetBookingItem.STATUS_BOOKED)
-                    .SetProperty(x => x.Group, x => group ?? x.Group)
+                    .SetProperty(x => x.Group, group)
                     .SetProperty(x => x.UnitCost, x => unitCost ?? x.UnitCost)
                     .SetProperty(x => x.BookedAt, DateTime.UtcNow)
                     .SetProperty(x => x.BookedBySystemUserId, actionBySystemUserId)

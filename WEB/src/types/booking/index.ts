@@ -9,6 +9,7 @@ export interface NamedRef {
 export interface PendingBookingItem {
   id: number;
   group: BookingGroup;
+  isTransferred?: boolean;
   status: BookingItemStatus;
   supplyIARId?: number | null;
   iarNumber?: string | null;
@@ -59,6 +60,7 @@ export interface BookSupplyPayload {
 
 export interface BookPTAPayload {
   bookingItemId: number;
+  sourceGroup?: BookingGroup;
   propertyNumber?: string;
   categoryId?: number | null;
   legendId?: number | null;
